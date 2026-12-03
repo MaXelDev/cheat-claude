@@ -1,0 +1,6 @@
+{
+  "uuid": "cheat-claude@maxel",
+  "name": "Cheat Claude",
+  "description": "Alt+Z ouvre la capture de zone native de GNOME et range l'image dans la file de Cheat Claude.",
+  "shell-version": ["50"]
+}
