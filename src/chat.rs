@@ -5,7 +5,9 @@ use gtk::{gio, glib, pango};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::process::Child;
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 pub const APP_ID: &str = "io.github.maxeldev.CheatClaude";
@@ -25,6 +27,7 @@ struct State {
     entry: gtk::Entry,
     status: gtk::Label,
     rx: Option<Receiver<Ev>>,
+    child: Option<Arc<Mutex<Child>>>,
     reply: Option<(gtk::Label, String)>,
     session: Option<String>,
 }
@@ -131,7 +134,7 @@ fn send(st: &Rc<RefCell<State>>, images: Vec<PathBuf>, text: String) {
     s.rx = Some(rx);
     s.entry.set_sensitive(false);
     s.status.set_label("Claude réfléchit…");
-    claude::ask(&cache_dir(), s.session.clone(), message, tx);
+    s.child = claude::ask(&cache_dir(), s.session.clone(), message, tx);
 }
 
 fn notify(app: &gtk::Application, win: &gtk::ApplicationWindow, title: &str, body: &str) {
@@ -180,6 +183,7 @@ fn tick(app: &gtk::Application, st: &Rc<RefCell<State>>) {
             }
         }
         if s.rx.is_none() {
+            s.child = None;
             s.reply = None;
             s.entry.set_sensitive(true);
             s.status.set_label("");
@@ -205,9 +209,14 @@ fn tick(app: &gtk::Application, st: &Rc<RefCell<State>>) {
 
 fn new_conversation(st: &Rc<RefCell<State>>) {
     let mut s = st.borrow_mut();
-    if s.rx.is_some() {
-        return;
+    // Requête en cours : on la coupe ; ses derniers évènements partent dans le vide (rx lâché).
+    if let Some(c) = s.child.take() {
+        let _ = c.lock().unwrap().kill();
     }
+    s.rx = None;
+    s.reply = None;
+    s.entry.set_sensitive(true);
+    s.status.set_label("");
     s.session = None;
     let _ = std::fs::remove_file(session_file());
     let _ = std::fs::remove_dir_all(cache_dir().join("sent"));
@@ -231,7 +240,7 @@ fn build(app: &gtk::Application) -> Rc<RefCell<State>> {
         .default_width(440).default_height(620).hide_on_close(true).build();
     let header = gtk::HeaderBar::new();
     let new_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-    new_btn.set_tooltip_text(Some("Nouvelle conversation"));
+    new_btn.set_tooltip_text(Some("Nouvelle conversation (coupe la réponse en cours)"));
     header.pack_start(&new_btn);
     win.set_titlebar(Some(&header));
 
@@ -251,7 +260,7 @@ fn build(app: &gtk::Application) -> Rc<RefCell<State>> {
     let session = std::fs::read_to_string(session_file()).ok().map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
     let st = Rc::new(RefCell::new(State { win, list, scroll, entry: entry.clone(), status,
-        rx: None, reply: None, session }));
+        rx: None, child: None, reply: None, session }));
     if st.borrow().session.is_some() {
         let s = st.borrow();
         bubble(&s, "(Conversation précédente reprise. ↻ pour en commencer une nouvelle.)", false, &[]);

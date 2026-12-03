@@ -3,8 +3,9 @@ use gtk::glib;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 pub enum Ev {
     Delta(String),
@@ -12,8 +13,9 @@ pub enum Ev {
     Fail(String),
 }
 
-const SYSTEM: &str = "Tu réponds dans un petit chat flottant ouvert par un raccourci clavier, \
-souvent avec des captures d'écran de l'utilisateur. Réponds en français, court et direct, \
+const SYSTEM: &str = "Tu es Claude, dans un petit chat flottant de bureau : l'utilisateur t'envoie \
+des captures de son écran (Fedora GNOME) par raccourci clavier et des questions. Tu n'as aucun outil \
+et ne peux rien exécuter : réponds seulement par du texte. Réponds en français, court et direct, \
 avec peu de mise en forme Markdown.";
 
 /// Message utilisateur au format stream-json : images en base64 puis texte.
@@ -50,46 +52,53 @@ fn claude_bin() -> PathBuf {
     if local.exists() { local } else { PathBuf::from("claude") }
 }
 
-/// Envoie la requête dans un fil séparé ; les évènements arrivent par `tx`.
-pub fn ask(cwd: &Path, session: Option<String>, message: String, tx: Sender<Ev>) {
-    let cwd = cwd.to_owned();
-    std::thread::spawn(move || {
-        let mut cmd = Command::new(claude_bin());
-        cmd.current_dir(&cwd)
-            .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                   "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
-                   "--append-system-prompt", SYSTEM])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if let Some(s) = &session {
-            cmd.args(["--resume", s]);
+/// Lance la requête ; les évènements arrivent par `tx`. Le `Child` renvoyé permet d'annuler (kill).
+pub fn ask(cwd: &Path, session: Option<String>, message: String, tx: Sender<Ev>) -> Option<Arc<Mutex<Child>>> {
+    let mut cmd = Command::new(claude_bin());
+    // --setting-sources "" : ni CLAUDE.md, ni hooks, ni mémoire de l'utilisateur
+    // (sinon ce Claude se croit dans Claude Code et « joue » des commandes au lieu de répondre).
+    cmd.current_dir(cwd)
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+               "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
+               "--setting-sources", "", "--effort", "low", "--system-prompt", SYSTEM])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(s) = &session {
+        cmd.args(["--resume", s]);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = tx.send(Ev::Fail(format!("claude introuvable : {e}")));
+            return None;
         }
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => return drop(tx.send(Ev::Fail(format!("claude introuvable : {e}")))),
-        };
-        let mut stdin = child.stdin.take().unwrap();
+    };
+    let (mut stdin, stdout, mut stderr) =
+        (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let child = Arc::new(Mutex::new(child));
+    let handle = child.clone();
+    std::thread::spawn(move || {
         let _ = writeln!(stdin, "{message}");
         drop(stdin); // fin de l'entrée : claude traite le message puis s'arrête
-        let mut stderr = child.stderr.take().unwrap();
         let err_thread = std::thread::spawn(move || {
             let mut s = String::new();
             let _ = stderr.read_to_string(&mut s);
             s
         });
         let mut done = false;
-        for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Some(ev) = parse_line(&line) {
                 done |= matches!(ev, Ev::Done { .. });
                 let _ = tx.send(ev);
             }
         }
-        let _ = child.wait();
+        let _ = child.lock().unwrap().wait();
         let err = err_thread.join().unwrap_or_default();
         if !done {
             let tail: String = err.lines().rev().take(3).collect::<Vec<_>>().join(" / ");
             let _ = tx.send(Ev::Fail(if tail.is_empty() { "claude s'est arrêté sans réponse".into() } else { tail }));
         }
     });
+    Some(handle)
 }
 
 #[cfg(test)]
