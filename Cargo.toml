@@ -6,8 +6,38 @@ license = "MIT"
 description = "Show your screen to Claude with one key on GNOME (Wayland)"
 
 [dependencies]
-adw = { version = "0.9.2", package = "libadwaita", features = ["v1_6"] }
+serde_json = "1.0.154"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+adw = { version = "0.9.2", package = "libadwaita", features = ["v1_4"] }
 ashpd = { version = "0.14.3", features = ["screenshot"] }
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
-serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
+
+[target."cfg(windows)".dependencies]
+arboard = "3.7.0"
+eframe = "0.38.0"
+global-hotkey = "0.11.0"
+notify-rust = "4.19.0"
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+xcap = "0.9.11"
+
+[package.metadata.deb]
+maintainer = "MaXel <131442162+MaXelDev@users.noreply.github.com>"
+section = "utils"
+depends = "$auto"
+recommends = "gnome-shell (>= 46), xdg-desktop-portal-gnome"
+extended-description = """Alt+S captures the screen, Alt+Z an area (native GNOME tool), and the \
+reply from Claude Code arrives as a notification; Alt+C opens a floating chat. \
+Needs the Claude Code CLI (claude) installed and logged in."""
+assets = [
+    ["target/release/cheat-claude", "usr/bin/", "755"],
+    ["data/io.github.maxeldev.CheatClaude.desktop", "usr/share/applications/", "644"],
+    ["data/cheat-claude-autostart.desktop", "etc/xdg/autostart/io.github.maxeldev.CheatClaude.desktop", "644"],
+    ["gnome-extension/extension.js", "usr/share/gnome-shell/extensions/cheat-claude@maxel/", "644"],
+    ["gnome-extension/metadata.json", "usr/share/gnome-shell/extensions/cheat-claude@maxel/", "644"],
+]
+
+[profile.release]
+strip = true

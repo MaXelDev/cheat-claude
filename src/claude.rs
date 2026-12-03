@@ -1,5 +1,4 @@
 //! Lance `claude -p` en arrière-plan et renvoie le flux de la réponse.
-use gtk::glib;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,9 +21,9 @@ avec peu de mise en forme Markdown.";
 pub fn user_message(images: &[PathBuf], text: &str) -> std::io::Result<String> {
     let mut content = Vec::new();
     for p in images {
-        let data = glib::base64_encode(&std::fs::read(p)?);
+        let data = base64(&std::fs::read(p)?);
         content.push(json!({"type": "image", "source":
-            {"type": "base64", "media_type": "image/png", "data": data.as_str()}}));
+            {"type": "base64", "media_type": "image/png", "data": data}}));
     }
     content.push(json!({"type": "text", "text": text}));
     Ok(json!({"type": "user", "message": {"role": "user", "content": content}}).to_string())
@@ -46,15 +45,31 @@ pub fn parse_line(line: &str) -> Option<Ev> {
     }
 }
 
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default())
+}
+
 fn claude_bin() -> PathBuf {
-    // Lancé depuis GNOME (autostart), ~/.local/bin n'est pas toujours dans le PATH.
-    let local = glib::home_dir().join(".local/bin/claude");
+    // Lancé au démarrage de session, ~/.local/bin n'est pas toujours dans le PATH.
+    let local = home().join(if cfg!(windows) { ".local/bin/claude.exe" } else { ".local/bin/claude" });
     if local.exists() { local } else { PathBuf::from("claude") }
 }
 
 /// Lance la requête ; les évènements arrivent par `tx`. Le `Child` renvoyé permet d'annuler (kill).
-pub fn ask(cwd: &Path, session: Option<String>, message: String, tx: Sender<Ev>) -> Option<Arc<Mutex<Child>>> {
-    let mut cmd = Command::new(claude_bin());
+fn spawn(bin: &Path, cwd: &Path, session: &Option<String>) -> std::io::Result<Child> {
+    let mut cmd = Command::new(bin);
     // --setting-sources "" : ni CLAUDE.md, ni hooks, ni mémoire de l'utilisateur
     // (sinon ce Claude se croit dans Claude Code et « joue » des commandes au lieu de répondre).
     cmd.current_dir(cwd)
@@ -62,10 +77,24 @@ pub fn ask(cwd: &Path, session: Option<String>, message: String, tx: Sender<Ev>)
                "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
                "--setting-sources", "", "--effort", "low", "--system-prompt", SYSTEM])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    if let Some(s) = &session {
+    if let Some(s) = session {
         cmd.args(["--resume", s]);
     }
-    let mut child = match cmd.spawn() {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // pas de console
+    cmd.spawn()
+}
+
+/// Lance la requête ; les évènements arrivent par `tx`. Le `Child` renvoyé permet d'annuler (kill).
+pub fn ask(cwd: &Path, session: Option<String>, message: String, tx: Sender<Ev>) -> Option<Arc<Mutex<Child>>> {
+    let _ = std::fs::create_dir_all(cwd); // premier message tapé avant toute capture
+    let spawned = match spawn(&claude_bin(), cwd, &session) {
+        // Installé par npm sous Windows, c'est claude.cmd, introuvable sous le nom « claude ».
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::NotFound =>
+            spawn(Path::new("claude.cmd"), cwd, &session),
+        r => r,
+    };
+    let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
             let _ = tx.send(Ev::Fail(format!("claude introuvable : {e}")));
@@ -114,6 +143,15 @@ mod tests {
         let r = r#"{"type":"result","session_id":"abc","result":"Fini","is_error":false}"#;
         assert!(matches!(parse_line(r), Some(Ev::Done { session, text, error: false }) if session == "abc" && text == "Fini"));
         assert!(parse_line("pas du json").is_none());
+    }
+
+    #[test]
+    fn b64() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"a"), "YQ==");
+        assert_eq!(base64(b"ab"), "YWI=");
+        assert_eq!(base64(b"abc"), "YWJj");
+        assert_eq!(base64(&[0xff, 0xfe, 0xfd, 0x00]), "//79AA==");
     }
 
     #[test]

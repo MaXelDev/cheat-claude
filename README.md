@@ -1,33 +1,88 @@
 # Cheat Claude
 
-Montre ton écran à Claude en une touche, sur Fedora GNOME (Wayland).
+Show your screen to Claude with one key. Take a screenshot, it goes straight to Claude, and the
+answer pops up as a desktop notification. A small floating chat lets you read the full reply and keep talking.
 
-| Raccourci | Action |
+| Shortcut | Action |
 |---|---|
-| **Alt+S** | Capture tout l'écran et l'envoie à Claude |
-| **Alt+Z** | Ouvre la capture de zone native de GNOME ; la zone choisie part à Claude |
-| **Alt+C** | Affiche / cache le chat |
+| **Alt+S** | Capture the screen and send it to Claude |
+| **Alt+Z** | Capture an area (native tool of your system) and send it |
+| **Alt+C** | Show / hide the chat |
 
-La réponse arrive en notification GNOME (début du texte) ; un clic ouvre le chat avec la réponse
-complète, où l'on peut continuer à écrire. Plusieurs captures faites à moins de 1,5 s d'écart
-partent dans le même message. ↻ dans le chat commence une nouvelle conversation (et efface les captures envoyées).
+- Screenshots taken less than 1.5 s apart are sent together in one message.
+- The chat keeps the conversation going; the new-conversation button starts over
+  (and stops a reply in progress).
+- The text sent with screenshots can be changed in `prompt.txt` (see *Files* below).
 
-## Fonctionnement
-- `cheat-claude snap` : capture silencieuse via le portail XDG, déposée dans `~/.cache/cheat-claude/queue/`.
-- Extension GNOME `cheat-claude@maxel` : Alt+Z ouvre l'outil de capture de GNOME et copie la zone dans la même file.
-- `cheat-claude daemon` (lancé à la connexion, caché) : surveille la file, envoie à `claude -p`
-  (abonnement Claude Code, pas de clé API, sans outils), affiche la réponse et notifie.
-- `cheat-claude toggle` : affiche / cache le chat.
-- Consigne envoyée avec les captures : modifiable dans `~/.config/cheat-claude/prompt.txt`.
+It runs on your **Claude Code** subscription: the `claude` CLI must be installed and logged in.
+No API key needed. The chat runs Claude without tools and without your Claude Code settings,
+CLAUDE.md or hooks: it only talks.
 
-## Installation
+## Linux (GNOME, Wayland)
+
+Fedora, Ubuntu 24.04+ and Debian 13+, GNOME 46 to 50.
+
+- **Alt+S** uses the XDG screenshot portal (silent, no prompt).
+- **Alt+Z** opens GNOME's own area screenshot tool through a tiny GNOME Shell extension
+  (`cheat-claude@maxel`), with no confirmation dialog.
+- Replies arrive as GNOME notifications; clicking one opens the chat (GTK 4 / libadwaita).
+
+### Ubuntu / Debian: `.deb` package
+
 ```
+sudo apt install ./cheat-claude_0.1.0-1_amd64.deb
+```
+Log out and back in. On first start it sets up the Alt+S / Alt+C shortcuts and enables the
+Alt+Z extension for your user.
+
+Build the package yourself (inside an Ubuntu 24.04 container, needs `podman`):
+```
+packaging/build-deb.sh        # → dist/cheat-claude_<version>_amd64.deb
+```
+
+### From source (any GNOME distro)
+
+```
+# Ubuntu/Debian: sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
+# Fedora:        sudo dnf install gtk4-devel libadwaita-devel
 ./install.sh
 ```
-Puis se déconnecter / reconnecter une fois et `gnome-extensions enable cheat-claude@maxel` (pour Alt+Z).
+`install.sh` builds, installs to `~/.local/bin`, adds the launcher and autostart entry, the
+shortcuts and the extension, then starts the background process. Log out and back in once so
+GNOME loads the extension (Alt+Z).
 
-Prérequis : Rust, Claude Code (`claude`) connecté, GTK 4 et libadwaita. Sans `gtk4-devel`, le build utilise des
-faux fichiers pkg-config dans `~/.local/share/gtk4-devel-shim/` ; avec `sudo dnf install gtk4-devel` ils ne servent plus (idem libadwaita-devel).
+Commands: `cheat-claude daemon` (background, hidden), `cheat-claude toggle` (show/hide chat),
+`cheat-claude snap` (full-screen capture), `cheat-claude setup` (shortcuts + extension).
 
-## Licence
+## Windows 10 / 11
+
+> **Untested**: the Windows version is built and type-checked on Linux but has not been run on
+> a real Windows machine yet. Reports welcome.
+
+- Single `cheat-claude.exe`, no installer. Run it once: it stays in the background (hidden),
+  registers itself to start at login (`HKCU\…\Run`), and listens for the shortcuts.
+- **Alt+S** captures the monitor under the mouse.
+- **Alt+Z** opens Windows' Snipping overlay (like Win+Shift+S); the area you pick is read from
+  the clipboard and sent.
+- **Alt+C** shows/hides the chat (egui). Closing the window only hides it.
+- Replies arrive as Windows notifications.
+- Needs Claude Code for Windows (`claude.exe` from the native installer, or `claude.cmd` from npm).
+
+Cross-compile from Linux (MinGW inside a container, needs `podman`):
+```
+packaging/build-windows.sh    # → dist/cheat-claude.exe
+```
+On Windows itself: `cargo build --release`.
+
+## Files
+
+| | Linux | Windows |
+|---|---|---|
+| Queue, sent screenshots, session | `~/.cache/cheat-claude/` | `%LOCALAPPDATA%\cheat-claude\` |
+| `prompt.txt` (custom prompt) | `~/.config/cheat-claude/` | `%APPDATA%\cheat-claude\` |
+
+Sent screenshots are deleted when you start a new conversation.
+
+## License
+
 MIT

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cheat Claude
+Comment=Show your screen to Claude with one key
+Exec=cheat-claude toggle
+Icon=camera-photo-symbolic
+Categories=Utility;
+StartupNotify=false

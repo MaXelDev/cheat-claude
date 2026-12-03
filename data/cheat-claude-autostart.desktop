@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Cheat Claude
+Exec=cheat-claude daemon
+Icon=camera-photo-symbolic
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

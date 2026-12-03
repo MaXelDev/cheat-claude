@@ -1,3 +1,4 @@
 /target
 # chemin local vers le faux gtk4.pc (machine sans gtk4-devel)
 /.cargo/
+/dist/
