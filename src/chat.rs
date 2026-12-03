@@ -1,6 +1,6 @@
 //! Fenêtre de chat + surveillance de la file de captures + notifications.
 use crate::claude::{self, Ev};
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -21,11 +21,14 @@ pub fn cache_dir() -> PathBuf {
 }
 
 struct State {
-    win: gtk::ApplicationWindow,
+    win: adw::ApplicationWindow,
+    stack: gtk::Stack,
     list: gtk::Box,
     scroll: gtk::ScrolledWindow,
     entry: gtk::Entry,
-    status: gtk::Label,
+    send_btn: gtk::Button,
+    title: adw::WindowTitle,
+    spinner: adw::Spinner,
     rx: Option<Receiver<Ev>>,
     child: Option<Arc<Mutex<Child>>>,
     reply: Option<(gtk::Label, String)>,
@@ -93,16 +96,19 @@ fn preview(text: &str) -> String {
 }
 
 fn bubble(st: &State, text: &str, mine: bool, images: &[PathBuf]) -> gtk::Label {
-    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.add_css_class("bubble");
     b.add_css_class(if mine { "mine" } else { "claude" });
-    b.set_halign(if mine { gtk::Align::End } else { gtk::Align::Fill });
+    b.set_halign(if mine { gtk::Align::End } else { gtk::Align::Start });
     if !images.is_empty() {
         let row = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None)
-            .max_children_per_line(4).build();
+            .max_children_per_line(3).column_spacing(6).row_spacing(6).build();
         for p in images {
             let pic = gtk::Picture::for_filename(p);
             pic.set_content_fit(gtk::ContentFit::Cover);
-            pic.set_size_request(96, 60);
+            pic.set_size_request(120, 72);
+            pic.set_overflow(gtk::Overflow::Hidden);
+            pic.add_css_class("thumb");
             row.insert(&pic, -1);
         }
         b.append(&row);
@@ -111,9 +117,19 @@ fn bubble(st: &State, text: &str, mine: bool, images: &[PathBuf]) -> gtk::Label 
         .xalign(0.0).selectable(true).build();
     b.append(&label);
     st.list.append(&b);
+    st.stack.set_visible_child_name("chat");
     let adj = st.scroll.vadjustment();
     glib::idle_add_local_once(move || adj.set_value(adj.upper()));
     label
+}
+
+/// En-tête : sous-titre d'état + roue qui tourne pendant que Claude répond.
+fn set_busy(st: &State, busy: bool, subtitle: &str) {
+    st.title.set_subtitle(subtitle);
+    st.spinner.set_visible(busy);
+    st.entry.set_sensitive(!busy);
+    st.send_btn.set_sensitive(!busy);
+    if !busy { st.entry.grab_focus(); }
 }
 
 fn send(st: &Rc<RefCell<State>>, images: Vec<PathBuf>, text: String) {
@@ -126,18 +142,18 @@ fn send(st: &Rc<RefCell<State>>, images: Vec<PathBuf>, text: String) {
     bubble(&s, &shown, true, &images);
     let message = match claude::user_message(&images, &text) {
         Ok(m) => m,
-        Err(e) => return s.status.set_label(&format!("Capture illisible : {e}")),
+        Err(e) => return set_busy(&s, false, &format!("Capture illisible : {e}")),
     };
     let reply = bubble(&s, "…", false, &[]);
+    reply.add_css_class("dim-label");
     s.reply = Some((reply, String::new()));
     let (tx, rx) = channel();
     s.rx = Some(rx);
-    s.entry.set_sensitive(false);
-    s.status.set_label("Claude réfléchit…");
+    set_busy(&s, true, "Réfléchit…");
     s.child = claude::ask(&cache_dir(), s.session.clone(), message, tx);
 }
 
-fn notify(app: &gtk::Application, win: &gtk::ApplicationWindow, title: &str, body: &str) {
+fn notify(app: &gtk::Application, win: &adw::ApplicationWindow, title: &str, body: &str) {
     if win.is_active() {
         return; // déjà sous les yeux
     }
@@ -157,12 +173,13 @@ fn tick(app: &gtk::Application, st: &Rc<RefCell<State>>) {
             match ev {
                 Ev::Delta(t) => {
                     if let Some((l, acc)) = &mut s.reply {
+                        l.remove_css_class("dim-label");
                         acc.push_str(&t);
                         l.set_label(acc);
                     }
                 }
                 Ev::Done { session, text, error } => {
-                    if let Some((l, _)) = &s.reply { l.set_markup(&markup(&text)); }
+                    if let Some((l, _)) = &s.reply { l.remove_css_class("dim-label"); l.set_markup(&markup(&text)); }
                     if error {
                         // Session peut-être perdue : on repartira d'une conversation neuve.
                         s.session = None;
@@ -185,8 +202,7 @@ fn tick(app: &gtk::Application, st: &Rc<RefCell<State>>) {
         if s.rx.is_none() {
             s.child = None;
             s.reply = None;
-            s.entry.set_sensitive(true);
-            s.status.set_label("");
+            set_busy(&s, false, "Prêt");
         }
         return;
     }
@@ -215,8 +231,8 @@ fn new_conversation(st: &Rc<RefCell<State>>) {
     }
     s.rx = None;
     s.reply = None;
-    s.entry.set_sensitive(true);
-    s.status.set_label("");
+    set_busy(&s, false, "Prêt");
+    s.stack.set_visible_child_name("empty");
     s.session = None;
     let _ = std::fs::remove_file(session_file());
     let _ = std::fs::remove_dir_all(cache_dir().join("sent"));
@@ -226,8 +242,13 @@ fn new_conversation(st: &Rc<RefCell<State>>) {
 }
 
 const CSS: &str = "
-.mine { background: alpha(@accent_bg_color, 0.25); border-radius: 12px; padding: 8px 10px; margin-left: 40px; }
-.claude { background: alpha(@view_fg_color, 0.06); border-radius: 12px; padding: 8px 10px; margin-right: 20px; }
+.bubble { padding: 10px 14px; border-radius: 18px; }
+.bubble.mine { background: @accent_bg_color; color: @accent_fg_color; border-bottom-right-radius: 6px; margin-left: 48px; }
+.bubble.claude { background: @card_bg_color; border-bottom-left-radius: 6px; margin-right: 24px;
+  box-shadow: 0 1px 3px alpha(black, 0.18); }
+.thumb { border-radius: 10px; }
+.composer { padding: 8px 10px 10px 10px; }
+.composer entry { border-radius: 999px; min-height: 40px; padding: 0 14px; }
 ";
 
 fn build(app: &gtk::Application) -> Rc<RefCell<State>> {
@@ -236,44 +257,69 @@ fn build(app: &gtk::Application) -> Rc<RefCell<State>> {
     gtk::style_context_add_provider_for_display(&gtk::gdk::Display::default().unwrap(), &css,
         gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
 
-    let win = gtk::ApplicationWindow::builder().application(app).title("Cheat Claude")
-        .default_width(440).default_height(620).hide_on_close(true).build();
-    let header = gtk::HeaderBar::new();
-    let new_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
+    let title = adw::WindowTitle::new("Claude", "Prêt");
+    let header = adw::HeaderBar::builder().title_widget(&title).build();
+    let new_btn = gtk::Button::from_icon_name("chat-message-new-symbolic");
     new_btn.set_tooltip_text(Some("Nouvelle conversation (coupe la réponse en cours)"));
     header.pack_start(&new_btn);
-    win.set_titlebar(Some(&header));
+    let spinner = adw::Spinner::new();
+    spinner.set_visible(false);
+    header.pack_end(&spinner);
 
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    list.set_margin_top(10); list.set_margin_bottom(10);
-    list.set_margin_start(10); list.set_margin_end(10);
+    let empty = adw::StatusPage::builder().icon_name("camera-photo-symbolic")
+        .title("Montre-moi ton écran")
+        .description("<b>Alt+S</b>  tout l'écran\n<b>Alt+Z</b>  une zone\n<b>Alt+C</b>  afficher / cacher ce chat")
+        .build();
+    empty.add_css_class("compact");
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    list.set_margin_top(12); list.set_margin_bottom(12);
+    list.set_margin_start(12); list.set_margin_end(12);
     let scroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true)
         .hscrollbar_policy(gtk::PolicyType::Never).build();
-    let status = gtk::Label::builder().xalign(0.0).margin_start(10).build();
-    status.add_css_class("dim-label");
-    let entry = gtk::Entry::builder().placeholder_text("Écris à Claude…  (Alt+S écran, Alt+Z zone)")
-        .margin_start(10).margin_end(10).margin_bottom(10).build();
-    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    vbox.append(&scroll); vbox.append(&status); vbox.append(&entry);
-    win.set_child(Some(&vbox));
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
+    stack.add_named(&empty, Some("empty"));
+    stack.add_named(&scroll, Some("chat"));
+
+    let entry = gtk::Entry::builder().placeholder_text("Écris à Claude…").hexpand(true).build();
+    let send_btn = gtk::Button::from_icon_name("go-up-symbolic");
+    send_btn.add_css_class("circular");
+    send_btn.add_css_class("suggested-action");
+    send_btn.set_valign(gtk::Align::Center);
+    send_btn.set_tooltip_text(Some("Envoyer"));
+    let composer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    composer.add_css_class("composer");
+    composer.append(&entry);
+    composer.append(&send_btn);
+
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&header);
+    view.set_content(Some(&stack));
+    view.add_bottom_bar(&composer);
+    let win = adw::ApplicationWindow::builder().application(app).title("Cheat Claude")
+        .default_width(420).default_height(640).hide_on_close(true).content(&view).build();
 
     let session = std::fs::read_to_string(session_file()).ok().map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let st = Rc::new(RefCell::new(State { win, list, scroll, entry: entry.clone(), status,
-        rx: None, child: None, reply: None, session }));
+    let st = Rc::new(RefCell::new(State { win, stack, list, scroll, entry: entry.clone(),
+        send_btn: send_btn.clone(), title, spinner, rx: None, child: None, reply: None, session }));
     if st.borrow().session.is_some() {
         let s = st.borrow();
-        bubble(&s, "(Conversation précédente reprise. ↻ pour en commencer une nouvelle.)", false, &[]);
+        bubble(&s, "Conversation précédente reprise. Le bouton en haut à gauche en démarre une nouvelle.", false, &[]);
     }
 
-    let s2 = st.clone();
-    entry.connect_activate(move |e| {
-        let text = e.text().trim().to_owned();
-        if !text.is_empty() {
-            e.set_text("");
-            send(&s2, vec![], text);
+    let submit = {
+        let st = st.clone();
+        move |e: &gtk::Entry| {
+            let text = e.text().trim().to_owned();
+            if !text.is_empty() && st.borrow().rx.is_none() {
+                e.set_text("");
+                send(&st, vec![], text);
+            }
         }
-    });
+    };
+    let submit2 = submit.clone();
+    entry.connect_activate(move |e| submit(e));
+    send_btn.connect_clicked(move |_| submit2(&entry));
     let s3 = st.clone();
     new_btn.connect_clicked(move |_| new_conversation(&s3));
 
@@ -292,14 +338,14 @@ fn build(app: &gtk::Application) -> Rc<RefCell<State>> {
 
 /// `daemon` : démarre caché. Sinon (toggle / lanceur) : affiche, ou bascule si déjà lancé.
 pub fn run(daemon: bool) -> glib::ExitCode {
-    let app = gtk::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder().application_id(APP_ID).build();
     let state: Rc<RefCell<Option<Rc<RefCell<State>>>>> = Rc::default();
     app.connect_activate(move |app| {
         let mut slot = state.borrow_mut();
         match &*slot {
             None => {
                 std::mem::forget(app.hold()); // reste en vie fenêtre cachée
-                let st = build(app);
+                let st = build(app.upcast_ref());
                 if !daemon { st.borrow().win.present(); }
                 *slot = Some(st);
             }

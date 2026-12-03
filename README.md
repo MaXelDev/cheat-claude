@@ -26,5 +26,5 @@ partent dans le même message. ↻ dans le chat commence une nouvelle conversati
 ```
 Puis se déconnecter / reconnecter une fois et `gnome-extensions enable cheat-claude@maxel` (pour Alt+Z).
 
-Prérequis : Rust, Claude Code (`claude`) connecté, GTK 4. Sans `gtk4-devel`, le build utilise des
-faux fichiers pkg-config dans `~/.local/share/gtk4-devel-shim/` ; avec `sudo dnf install gtk4-devel` ils ne servent plus.
+Prérequis : Rust, Claude Code (`claude`) connecté, GTK 4 et libadwaita. Sans `gtk4-devel`, le build utilise des
+faux fichiers pkg-config dans `~/.local/share/gtk4-devel-shim/` ; avec `sudo dnf install gtk4-devel` ils ne servent plus (idem libadwaita-devel).
