@@ -22,14 +22,51 @@ pub fn config_dir() -> PathBuf {
     if cfg!(windows) { dir("APPDATA", "AppData/Roaming") } else { dir("XDG_CONFIG_HOME", ".config") }
 }
 
+/// ~/.local/share/cheat-claude (Linux) ou %LOCALAPPDATA%\cheat-claude (Windows) : historique durable.
+#[cfg_attr(windows, allow(dead_code))] // historique pas encore porté sous Windows
+pub fn data_dir() -> PathBuf {
+    if cfg!(windows) { dir("LOCALAPPDATA", "AppData/Local") } else { dir("XDG_DATA_HOME", ".local/share") }
+}
+
+/// Réglages modifiables dans l'appli (config.json).
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Config {
+    /// Nom affiché de l'appli (fenêtre, lanceur, en-tête des notifications).
+    pub name: String,
+    /// Inactivité (minutes) après laquelle un envoi ouvre une nouvelle conversation.
+    pub new_after_min: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { name: "Cheat Claude".into(), new_after_min: 120 }
+    }
+}
+
+impl Config {
+    pub fn load() -> Self {
+        std::fs::read_to_string(config_dir().join("config.json")).ok()
+            .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    #[cfg_attr(windows, allow(dead_code))] // pas d'écran de réglages sous Windows
+    pub fn save(&self) {
+        let _ = std::fs::create_dir_all(config_dir());
+        let _ = std::fs::write(config_dir().join("config.json"), serde_json::to_string_pretty(self).unwrap());
+    }
+}
+
 pub fn queue_dir() -> PathBuf {
     cache_dir().join("queue")
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // Linux : historique dans linux/history.rs
 pub fn session_file() -> PathBuf {
     cache_dir().join("session")
 }
 
+#[cfg_attr(not(windows), allow(dead_code))] // Linux : historique dans linux/history.rs
 pub fn load_session() -> Option<String> {
     std::fs::read_to_string(session_file()).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
@@ -74,6 +111,7 @@ pub fn take_ready() -> Vec<PathBuf> {
 }
 
 /// Nouvelle conversation : oublie la session et les captures envoyées.
+#[cfg_attr(not(windows), allow(dead_code))] // Linux : historique dans linux/history.rs
 pub fn reset() {
     let _ = std::fs::remove_file(session_file());
     let _ = std::fs::remove_dir_all(cache_dir().join("sent"));
@@ -95,6 +133,13 @@ mod tests {
         assert_eq!(preview("**Salut**\n\n`ok`"), "Salut ok");
         let long = "a ".repeat(200);
         assert!(preview(&long).ends_with('…'));
+    }
+
+    #[test]
+    fn config_defaults() {
+        let c: Config = serde_json::from_str(r#"{"name":"Jarvis"}"#).unwrap();
+        assert_eq!(c, Config { name: "Jarvis".into(), new_after_min: 120 });
+        assert_eq!(serde_json::from_str::<Config>("{}").unwrap(), Config::default());
     }
 
     #[test]

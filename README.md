@@ -12,6 +12,11 @@ answer pops up as a desktop notification. A small floating chat lets you read th
 - Screenshots taken less than 1.5 s apart are sent together in one message.
 - The chat keeps the conversation going; the new-conversation button starts over
   (and stops a reply in progress).
+- **History** (Linux): every conversation is kept with its screenshots. Open the panel with ☰ or
+  **Ctrl+H**, pick an old conversation and keep sending screenshots to it. After a period without
+  sending (2 h by default) the next screenshot starts a new conversation automatically.
+- **Settings** (Linux, ⚙): rename the app (window, launcher, notifications) and change the
+  inactivity delay.
 - The text sent with screenshots can be changed in `prompt.txt` (see *Files* below).
 
 It runs on your **Claude Code** subscription: the `claude` CLI must be installed and logged in.
@@ -77,10 +82,15 @@ On Windows itself: `cargo build --release`.
 
 | | Linux | Windows |
 |---|---|---|
-| Queue, sent screenshots, session | `~/.cache/cheat-claude/` | `%LOCALAPPDATA%\cheat-claude\` |
-| `prompt.txt` (custom prompt) | `~/.config/cheat-claude/` | `%APPDATA%\cheat-claude\` |
+| Queue of screenshots to send | `~/.cache/cheat-claude/` | `%LOCALAPPDATA%\cheat-claude\` |
+| Conversation history (with screenshots) | `~/.local/share/cheat-claude/conversations/` | not yet: current conversation only |
+| `config.json` (name, delay), `prompt.txt` | `~/.config/cheat-claude/` | `%APPDATA%\cheat-claude\` |
 
-Sent screenshots are deleted when you start a new conversation.
+On Linux, deleting a conversation from the history deletes its screenshots. On Windows, sent
+screenshots are deleted when you start a new conversation.
+
+Developer tool: `packaging/screenshots.sh` renders the Linux UI to PNGs in an invisible headless
+compositor with sample data.
 
 ## License
 

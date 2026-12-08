@@ -1,5 +1,6 @@
 //! Version Linux (GNOME) : capture par le portail, chat GTK4/libadwaita, extension Alt+Z.
 mod chat;
+mod history;
 mod setup;
 
 use crate::common::queue_dir;

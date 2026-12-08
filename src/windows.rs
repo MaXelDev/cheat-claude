@@ -388,7 +388,7 @@ pub fn main() {
     std::thread::spawn(move || worker(w));
 
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Cheat Claude")
+        viewport: egui::ViewportBuilder::default().with_title(Config::load().name)
             .with_inner_size([420.0, 640.0]).with_min_inner_size([320.0, 400.0]),
         ..Default::default()
     };

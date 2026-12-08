@@ -719,6 +719,7 @@ dependencies = [
  "libadwaita",
  "notify-rust",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tokio",
  "windows-sys 0.101.0",
