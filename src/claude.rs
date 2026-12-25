@@ -12,10 +12,14 @@ pub enum Ev {
     Fail(String),
 }
 
-const SYSTEM: &str = "Tu es Claude, dans un petit chat flottant de bureau : l'utilisateur t'envoie \
-des captures de son écran (Fedora GNOME) par raccourci clavier et des questions. Tu n'as aucun outil \
+const OS: &str = if cfg!(windows) { "Windows" } else { "Fedora GNOME" };
+
+fn system() -> String {
+    format!("Tu es Claude, dans un petit chat flottant de bureau : l'utilisateur t'envoie \
+des captures de son écran ({OS}) par raccourci clavier et des questions. Tu n'as aucun outil \
 et ne peux rien exécuter : réponds seulement par du texte. Réponds en français, court et direct, \
-avec peu de mise en forme Markdown.";
+avec peu de mise en forme Markdown.")
+}
 
 /// Message utilisateur au format stream-json : images en base64 puis texte.
 pub fn user_message(images: &[PathBuf], text: &str) -> std::io::Result<String> {
@@ -75,7 +79,7 @@ fn spawn(bin: &Path, cwd: &Path, session: &Option<String>) -> std::io::Result<Ch
     cmd.current_dir(cwd)
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json",
                "--verbose", "--include-partial-messages", "--tools", "", "--strict-mcp-config",
-               "--setting-sources", "", "--effort", "low", "--system-prompt", SYSTEM])
+               "--setting-sources", "", "--effort", "low", "--system-prompt", &system()])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(s) = session {
         cmd.args(["--resume", s]);

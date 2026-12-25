@@ -1,6 +1,6 @@
 [package]
 name = "cheat-claude"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "Show your screen to Claude with one key on GNOME (Wayland)"

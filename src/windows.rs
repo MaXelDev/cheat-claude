@@ -1,6 +1,5 @@
 //! Version Windows : raccourcis globaux, capture (écran sous la souris / outil Capture d'écran),
 //! chat egui caché/affiché par Alt+C, notifications Windows.
-//! shortcut: écrite et compilée sous Linux, jamais lancée sur un vrai Windows ; à valider sur place.
 use crate::claude::{self, Ev};
 use crate::common::*;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, TextFormat};
@@ -18,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, POINT};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_HIDE, SW_SHOW,
+    GetCursorPos, GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
 const NO_WINDOW: u32 = 0x0800_0000; // CREATE_NO_WINDOW : pas de console qui clignote
@@ -96,18 +95,26 @@ fn window_shown(hwnd: isize) -> bool {
     hwnd != 0 && unsafe { IsWindowVisible(hwnd as HWND) != 0 }
 }
 
-fn toggle(hwnd: isize) {
-    if hwnd == 0 {
-        return;
-    }
-    unsafe {
-        if IsWindowVisible(hwnd as HWND) != 0 {
-            ShowWindow(hwnd as HWND, SW_HIDE);
-        } else {
-            ShowWindow(hwnd as HWND, SW_SHOW);
-            SetForegroundWindow(hwnd as HWND);
+/// Alt+C : cache la fenêtre si elle est au premier plan, sinon la ramène devant.
+/// Ne jamais l'appeler avec l'état partagé verrouillé : ShowWindow peut rappeler l'interface
+/// pendant l'appel, qui attendrait ce verrou pour toujours.
+fn toggle(ctx: &egui::Context, hwnd: isize) {
+    let front = window_shown(hwnd) && unsafe { GetForegroundWindow() } as isize == hwnd;
+    let cmd = |c| ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, c);
+    if front {
+        cmd(egui::ViewportCommand::Visible(false));
+    } else {
+        cmd(egui::ViewportCommand::Visible(true));
+        cmd(egui::ViewportCommand::Focus);
+        // Réduite : la commande Focus d'eframe arrive trop tôt, Windows restaure et active lui-même.
+        unsafe {
+            if IsIconic(hwnd as HWND) != 0 {
+                ShowWindow(hwnd as HWND, SW_RESTORE);
+                SetForegroundWindow(hwnd as HWND);
+            }
         }
     }
+    ctx.request_repaint();
 }
 
 /// Fil de travail : regarde la file, envoie à Claude, range la réponse, notifie.
@@ -225,6 +232,7 @@ struct App {
     s: S,
     input: String,
     thumbs: HashMap<PathBuf, Option<egui::TextureHandle>>,
+    started: bool,
     _hotkeys: GlobalHotKeyManager,
 }
 
@@ -243,12 +251,21 @@ const ACCENT: Color32 = Color32::from_rgb(0x35, 0x84, 0xe4);
 const CARD: Color32 = Color32::from_rgb(0x30, 0x30, 0x36);
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    /// Ici et pas dans ui() : eframe n'appelle pas ui() quand la fenêtre est réduite.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Fermer = cacher : l'appli reste en fond pour les raccourcis.
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            toggle(self.s.lock().unwrap().hwnd);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // Démarre caché : eframe affiche toujours la fenêtre après la première image, on la recache juste après.
+        if !self.started {
+            self.started = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         let (busy, msgs): (bool, Vec<(bool, String, Vec<PathBuf>)>) = {
             let sh = self.s.lock().unwrap();
@@ -386,9 +403,6 @@ pub fn main() {
             sh.hwnd = hwnd;
             sh.ctx = Some(cc.egui_ctx.clone());
         }
-        // Démarre caché : on attend Alt+C.
-        if hwnd != 0 { unsafe { ShowWindow(hwnd as HWND, SW_HIDE) }; }
-
         let hk = GlobalHotKeyManager::new()?;
         let (ks, kz, kc) = (HotKey::new(Some(Modifiers::ALT), Code::KeyS),
             HotKey::new(Some(Modifiers::ALT), Code::KeyZ), HotKey::new(Some(Modifiers::ALT), Code::KeyC));
@@ -397,19 +411,15 @@ pub fn main() {
                 notify("Cheat Claude", &format!("Raccourci déjà pris par une autre appli : {k}"));
             }
         }
-        let (ids, sk) = ((ks.id(), kz.id(), kc.id()), s.clone());
+        let (ids, ctx) = ((ks.id(), kz.id(), kc.id()), cc.egui_ctx.clone());
         // Appelé par la boucle de messages Windows, même fenêtre cachée.
         GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
             if e.state != HotKeyState::Pressed { return; }
             let report = |r: Result<(), String>| if let Err(e) = r { notify("Cheat Claude : capture échouée", &e) };
             if e.id == ids.0 { std::thread::spawn(move || report(snap())); }
             else if e.id == ids.1 { std::thread::spawn(move || report(zone())); }
-            else if e.id == ids.2 {
-                let sh = sk.lock().unwrap();
-                toggle(sh.hwnd);
-                if let Some(c) = &sh.ctx { c.request_repaint(); }
-            }
+            else if e.id == ids.2 { toggle(&ctx, hwnd); }
         }));
-        Ok(Box::new(App { s, input: String::new(), thumbs: HashMap::new(), _hotkeys: hk }))
+        Ok(Box::new(App { s, input: String::new(), thumbs: HashMap::new(), started: false, _hotkeys: hk }))
     }));
 }

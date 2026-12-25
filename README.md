@@ -56,8 +56,7 @@ Commands: `cheat-claude daemon` (background, hidden), `cheat-claude toggle` (sho
 
 ## Windows 10 / 11
 
-> **Untested**: the Windows version is built and type-checked on Linux but has not been run on
-> a real Windows machine yet. Reports welcome.
+> Run on a real Windows 11 machine since v0.1.1. Windows 10 is untested. Reports welcome.
 
 - Single `cheat-claude.exe`, no installer. Run it once: it stays in the background (hidden),
   registers itself to start at login (`HKCU\…\Run`), and listens for the shortcuts.
