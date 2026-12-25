@@ -35,7 +35,7 @@ Fedora, Ubuntu 24.04+ and Debian 13+, GNOME 46 to 50.
 ### Ubuntu / Debian: `.deb` package
 
 ```
-sudo apt install ./cheat-claude_0.1.0-1_amd64.deb
+sudo apt install ./cheat-claude_0.2.0-1_amd64.deb
 ```
 Log out and back in. On first start it sets up the Alt+S / Alt+C shortcuts and enables the
 Alt+Z extension for your user.
